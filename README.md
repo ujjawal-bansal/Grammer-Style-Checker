@@ -68,7 +68,7 @@ clarity via LLM"*) aims to:
    accepted, rejected or not yet decided. Cards are grouped by check.
 5. **Use the result.** Copy it with the button in the corner of the corrected text, or
    **Download .txt**.
-6. **Start again.** **New check** clears everything. If a check fails, the message says why and
+6. **Start again.** `New check` clears the text, results, review decisions and error message. Your selected checks and tone stay in place. If a check fails, the message says why and
    **Try again** repeats it.
 
 ## Quick start
@@ -91,7 +91,7 @@ flowchart LR
     U([User]) -->|text, checks, tone| UI[Streamlit UI<br/>app.py + ui/]
     UI -->|Check text| P[Pipeline<br/>core/pipeline.py]
     P -->|validate + split into sections| P
-    P -->|one request per section| C[Groq client<br/>core/llm_client.py]
+    P -->|one initial request per section| C[Groq client<br/>core/llm_client.py]
     C -->|prompt + strict JSON schema<br/>core/prompts.py, core/schemas.py| G[(Groq API<br/>gpt-oss-20b)]
     G -->|JSON suggestions| C
     C -->|Pydantic validation, retries,<br/>rate-limit handling| P
@@ -153,7 +153,7 @@ complete run is possible.
 | `GROQ_MAX_RETRY_WAIT_SECONDS` | `10` | A per-minute rate limit is waited out once only if `retry-after` is at most this |
 | `GROQ_REASONING_EFFORT` | `low` | `low`/`medium`/`high`; empty omits the parameter |
 | `GROQ_MAX_COMPLETION_TOKENS` | `2500` | Output cap per request (includes reasoning tokens) |
-| `MAX_INPUT_WORDS` | `1000` | Longest text accepted |
+| `MAX_INPUT_WORDS` | `1000` | Word limit. The character limit is also 25 × this value (25,000 by default). |
 | `MAX_CHUNK_WORDS` | `400` | Text is sent to the API in chunks of at most this many words |
 
 Real environment variables take precedence over `.env`.
@@ -163,7 +163,7 @@ Real environment variables take precedence over `.env`.
 | Situation | Behaviour |
 |---|---|
 | HTTP 429, per-day quota exhausted (`x-ratelimit-remaining-requests` is 0) | Clear "daily limit" message, no retry |
-| HTTP 429, short `retry-after` | Waits once, retries once |
+| HTTP 429, short `retry-after` | Waits and retries once if the retry budget allows it |
 | HTTP 429, long or unknown `retry-after` | Clear message, no retry |
 | Timeout, network error, 5xx, malformed or rejected model output | Retried up to `GROQ_MAX_RETRIES` times with backoff |
 | Request/response too large (HTTP 413, truncated output) | The section is halved once and retried; if that still fails the section is reported |
@@ -173,7 +173,7 @@ Real environment variables take precedence over `.env`.
 ## Security and privacy
 
 - The API key is held only in `Settings.api_key` (excluded from `repr`), is never logged,
-  never rendered and never placed in error messages. Logs carry only short error codes.
+  never rendered and never placed in error messages. Retry logs include timing and error types.
 - Your text is sent to Groq only when you press **Check text**, and is not logged.
 - Model output and your text are HTML-escaped before display; no Markdown is rendered from
   them.
@@ -182,8 +182,9 @@ Real environment variables take precedence over `.env`.
 
 ## Free tier, limits and billing
 
-- The app only uses the configured model through the Groq API. It has **no fallback model or
-  provider**; when a limit is reached it shows a clear error and stops calling the API.
+- The app uses the configured Groq model throughout a check. A short per-minute limit
+  can trigger one wait and retry within the retry budget. A daily limit or an unresolved
+  rate limit stops further calls and preserves completed sections.
 - Your actual limits are shown in the Groq console (https://console.groq.com/settings/limits).
 - **The app cannot enforce billing.** If your Groq organisation is on a paid plan, requests
   may be billed. Keep your plan on Free if you do not want to pay.
@@ -193,7 +194,7 @@ Real environment variables take precedence over `.env`.
 ```bash
 pip install -r requirements-dev.txt
 pytest                                 # offline: the Groq client is replaced by a scripted fake
-RUN_LIVE_TESTS=1 pytest -m live        # optional: one real request (uses a little of your quota)
+RUN_LIVE_TESTS=1 pytest -m live        # optional live check, consumes Groq quota
 ruff check . && ruff format --check .
 ```
 
